@@ -4,12 +4,14 @@ Perlu PyInstaller, MinGW-w64 (gcc), dan NSIS (makensis). FFmpeg, Deno, dan yt-dl
 """
 import fnmatch
 import hashlib
+import http.client
 import io
 import json
 import os
 import shutil
 import subprocess
 import sys
+import time
 import urllib.request
 import zipfile
 
@@ -25,8 +27,15 @@ def get(url):
     h = {"User-Agent": "Artia-Downloader"}
     if url.startswith("https://api.github.com/") and os.environ.get("GITHUB_TOKEN"):
         h["Authorization"] = "Bearer " + os.environ["GITHUB_TOKEN"]
-    with urllib.request.urlopen(urllib.request.Request(url, headers=h), timeout=120) as r:
-        return r.read()
+    for wait in (5, 15, 45, 0):                            # server kadang menolak sesaat
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url, headers=h), timeout=120) as r:
+                return r.read()
+        except (OSError, http.client.HTTPException) as e:
+            if not wait or getattr(e, "code", 500) in (401, 404):
+                raise
+            print("coba lagi:", url, e)
+            time.sleep(wait)
 
 
 def checked(url, sha256):
