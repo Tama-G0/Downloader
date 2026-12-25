@@ -1,5 +1,7 @@
 # Artia Downloader
 
+**[Unduh Artia Downloader untuk Windows](https://github.com/Tama-G0/Downloader/releases/latest/download/Artia-Downloader-Setup.exe)**
+
 Pengelola unduhan untuk Windows dengan ekstensi Chrome. Satu file diambil lewat beberapa koneksi sekaligus, bisa dijeda, dan dilanjutkan setelah aplikasi ditutup.
 
 ![Tampilan Artia Downloader](docs/tampilan.png)
@@ -11,11 +13,13 @@ Pengelola unduhan untuk Windows dengan ekstensi Chrome. Satu file diambil lewat 
 - Antrean, jadwal, dan batas kecepatan
 - File dipisah otomatis ke folder Video, Musik, Dokumen, dan lainnya
 - Link kedaluwarsa bisa diganti tanpa mengulang dari nol
+- Video dari YouTube, TikTok, Instagram, Facebook, X, dan situs lain: MP4 dengan pilihan resolusi, atau MP3
+- Pembaruan otomatis tanpa memasang ulang
 - Mode terang dan gelap
 
 ## Memasang
 
-1. Unduh dan jalankan [`rilis/Artia-Downloader-Setup.exe`](rilis/Artia-Downloader-Setup.exe). Python tidak diperlukan. Kalau muncul "Windows protected your PC", klik **More info**, lalu **Run anyway**. Peringatan ini muncul karena aplikasinya belum punya sertifikat penerbit.
+1. Unduh dan jalankan [`Artia-Downloader-Setup.exe`](https://github.com/Tama-G0/Downloader/releases/latest/download/Artia-Downloader-Setup.exe). Python tidak diperlukan. Kalau muncul "Windows protected your PC", klik **More info**, lalu **Run anyway**. Peringatan ini muncul karena aplikasinya belum punya sertifikat penerbit.
 2. Di aplikasi, klik **Pasang di Chrome** dan ikuti langkahnya: buka `chrome://extensions`, nyalakan **Developer mode**, klik **Load unpacked**, lalu pilih folder ekstensi yang ditunjukkan.
 
 ## Yang perlu diketahui
@@ -24,32 +28,33 @@ Pengelola unduhan untuk Windows dengan ekstensi Chrome. Satu file diambil lewat 
 - Sebagian server tidak mendukung lanjut. Kartu unduhannya akan memberi tahu; jika dijeda, unduhan mulai dari awal.
 - Cookie login dari browser hanya disimpan di memori, tidak ditulis ke disk.
 - Jadwal hanya berjalan selama aplikasi terbuka dan komputer tidak tidur.
-- Video streaming seperti YouTube atau Netflix tidak didukung, hanya file dengan link langsung.
+- Playlist sekaligus, siaran langsung, dan video ber-DRM seperti Netflix tidak didukung.
+- Kalau video tiba-tiba gagal, buka **Pengaturan**, lalu klik **Perbarui modul video**.
+- Unduh hanya video milik sendiri atau yang diizinkan pemiliknya.
 - File dari formulir (POST) tetap diunduh oleh Chrome.
 
 ## Menjalankan dari kode
 
-Perlu Python 3.10 atau lebih baru. Pustaka lain sudah ada di `vendor/`.
+Perlu Python 3.11 atau lebih baru. Pustaka lain sudah ada di `vendor/`. Untuk fitur video, pasang juga FFmpeg dan `pip install yt-dlp yt-dlp-ejs`.
 
 ```
 python artia.pyw
 python test_engine.py
+python test_pembaruan.py
 ```
 
 Di Windows, bisa juga klik dua kali `Jalankan Artia Downloader.bat`. Di Ubuntu/Debian, pasang dulu `python3-tk`.
 
-## Membuat pemasang
+## Pembaruan otomatis
 
-Perlu PyInstaller, MinGW-w64 (`gcc`), dan NSIS (`makensis`). Jalankan dari folder utama di Windows:
+Aplikasi memeriksa [Releases](https://github.com/Tama-G0/Downloader/releases) 15 detik setelah dibuka, lalu setiap enam jam. Versi baru diunduh di latar belakang, dicocokkan dengan checksum SHA-256 dari GitHub, lalu dipasang saat aplikasi ditutup. Tombol **Perbarui** di aplikasi memasangnya saat itu juga. Fitur ini bisa dimatikan di **Pengaturan > Tentang dan pembaruan**.
 
-```
-set PYTHONPATH=vendor
-gcc -O2 -s windows/artia-host.c -o windows/build/artia-host.exe
-python -m PyInstaller --noconfirm --onedir --windowed --name "Artia Downloader" --icon artia.ico --paths vendor --collect-all customtkinter --collect-data certifi --hidden-import certifi --add-data "extension/icon128.png;extension" --add-data "fonts;fonts" --distpath windows/build artia.pyw
-makensis windows/setup.nsi
-```
+## Merilis versi baru
 
-Buat folder `windows/build` lebih dulu. Hasilnya `windows/Artia-Downloader-Setup.exe`.
+1. Naikkan nomor di `versi.py`. Kalau folder `extension/` berubah, naikkan juga `version` di `extension/manifest.json`.
+2. Unggah ke `main`.
+
+GitHub Actions membuat pemasangnya, mengujinya di Windows, lalu menerbitkannya ke Releases. Untuk membuatnya sendiri di Windows, pasang PyInstaller, MinGW-w64, dan NSIS, lalu jalankan `python windows/buat.py`.
 
 ## Isi repository
 
@@ -57,9 +62,15 @@ Buat folder `windows/build` lebih dulu. Hasilnya `windows/Artia-Downloader-Setup
 |---|---|
 | `artia.pyw` | Tampilan aplikasi |
 | `engine.py` | Mesin unduhan |
+| `video.py` | Unduhan video dan MP3, memakai yt-dlp dan FFmpeg |
+| `pembaruan.py`, `versi.py` | Pembaruan otomatis dan nomor versi |
 | `bridge.py` | Penghubung ke ekstensi, hanya bisa diakses dari komputer yang sama |
 | `extension/` | Ekstensi Chrome |
 | `windows/` | Pemasang dan program kecil yang membuka aplikasi dari Chrome |
-| `test_engine.py` | Uji otomatis |
+| `test_engine.py`, `test_pembaruan.py`, `windows/uji.py` | Uji otomatis |
 | `vendor/`, `fonts/` | Pustaka dan huruf pihak ketiga, beserta lisensinya |
-| `rilis/` | Pemasang siap pakai |
+| `.github/workflows/rilis.yml` | Pembuatan, pengujian, dan penerbitan rilis |
+
+## Lisensi
+
+© 2026 Artia Corp. Semua hak dilindungi. Aplikasi ini gratis dipakai, tetapi tidak boleh dijual atau disebarkan dalam bentuk yang diubah tanpa izin tertulis. Ketentuan lengkapnya ada di [LICENSE.txt](LICENSE.txt), dan komponen pihak ketiga tercantum di [PIHAK-KETIGA.txt](PIHAK-KETIGA.txt).

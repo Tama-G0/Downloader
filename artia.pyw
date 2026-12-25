@@ -1,9 +1,11 @@
 """Artia Downloader - pengelola unduhan. Jalankan dengan: python artia.pyw"""
+import json
 import os
 import queue
 import re
 import subprocess
 import sys
+import threading
 import time
 
 HERE = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
@@ -16,7 +18,10 @@ import customtkinter as ctk
 
 import bridge
 import engine
+import pembaruan
+import video
 from engine import ACTIVE, DONE, FAILED, PAUSED, QUEUED, SCHEDULED
+from versi import VERSION
 
 APP_DIR = os.path.dirname(sys.executable) if getattr(sys, "frozen", False) else HERE
 
@@ -269,8 +274,10 @@ class Card(ctk.CTkFrame):
             info = f"{size(total)}, selesai {when(d.finished or d.added)}"
         elif st == FAILED:
             info = d.error
+        elif st == ACTIVE and getattr(d, "stage", ""):
+            info = d.stage
         elif st == ACTIVE and not d.probed:
-            info = "Menghubungi server…"
+            info = "Membaca video…" if isinstance(d, video.Video) else "Menghubungi server…"
         elif st == ACTIVE:
             info = f"{size(got)} dari {size(total)}" if total else size(got)
             if d.speed > 0 and d.resumable:
@@ -399,6 +406,16 @@ class Dialog(ctk.CTkToplevel):
         s.pack(anchor="w", pady=(14, 0))
         return s
 
+    def choices(self, values, command=None, master=None):
+        s = ctk.CTkSegmentedButton(
+            master or self.body, values=values, command=command, font=F(14), height=36, corner_radius=12,
+            fg_color=SOFT, unselected_color=SOFT, unselected_hover_color=SOFT_HOVER, selected_color=MANGO,
+            selected_hover_color=MANGO_HOVER, text_color=INK)
+        s.set(values[0])
+        if master is None:
+            s.pack(anchor="w")
+        return s
+
     def finish(self, *buttons):
         self.problem = ctk.CTkLabel(self.body, text="", font=F(13), text_color=BAD, anchor="w", justify="left",
                                     wraplength=540, height=22)
@@ -453,11 +470,94 @@ class AddDialog(Dialog):
         if not urls or bad:
             return self.fail("Link harus diawali http:// atau https://" + (f"\n{bad[0][:70]}" if bad else ""))
         name = self.name.get().strip() if len(urls) == 1 else ""
+        folder = self.folder.get().strip() or None
+        if len(urls) == 1 and video.is_site(urls[0]):
+            self.destroy()
+            return VideoDialog(self.app, urls[0], self.headers.get(urls[0]), folder)
         for u in urls:
-            self.app.m.add(u, folder=self.folder.get().strip() or None, name=name,
-                           connections=self.conns.get(), headers=self.headers.get(u), scheduled=scheduled)
+            add = self.app.m.add_video if video.is_site(u) else self.app.m.add
+            add(u, folder=folder, name="" if video.is_site(u) else name,
+                connections=self.conns.get(), headers=self.headers.get(u), scheduled=scheduled)
         self.destroy()
         self.app.refresh()
+
+
+class VideoDialog(Dialog):
+    """Pilih format dan kualitas untuk satu video."""
+    MP3 = {"320 kbps (terbaik)": 320, "192 kbps": 192, "128 kbps (kecil)": 128}
+
+    def __init__(self, app, url, headers=None, folder=None):
+        super().__init__(app, "Unduh video")
+        self.url, self.headers, self.out, self.info = url, headers or {}, folder, None
+        self.head = ctk.CTkLabel(self.body, text="Membaca video…", font=F(15, True), text_color=INK, anchor="w",
+                                 justify="left", wraplength=540)
+        self.head.pack(fill="x")
+        self.sub = ctk.CTkLabel(self.body, text=url if len(url) < 75 else url[:74] + "…", font=F(13),
+                                text_color=MUTED, anchor="w")
+        self.sub.pack(fill="x")
+        self.label("Format")
+        self.kind = self.choices(["Video MP4", "Musik MP3"], lambda v: self.fill())
+        self.label("Kualitas")
+        self.quality = ctk.CTkOptionMenu(
+            self.body, values=["Memuat pilihan…"], height=40, corner_radius=12, font=F(14), dropdown_font=F(14),
+            fg_color=FIELD, button_color=SOFT, button_hover_color=SOFT_HOVER, text_color=INK,
+            dropdown_fg_color=CARD, dropdown_text_color=INK, dropdown_hover_color=SOFT)
+        self.quality.pack(fill="x")
+        self.note("Unduh hanya video milik sendiri atau yang diizinkan pemiliknya.")
+        self.finish(("Batal", self.destroy, False),
+                    (f"Unduh jam {app.m.settings['schedule_start']}", lambda: self.go(True), False),
+                    ("Unduh sekarang", self.go, True))
+        self.result = queue.Queue()
+        threading.Thread(target=self.read, daemon=True).start()
+        self.poll()
+
+    def read(self):
+        try:
+            self.result.put(video.inspect(self.url, self.headers))
+        except engine.Fatal as e:
+            self.result.put(str(e))
+        except Exception:
+            self.result.put("Gagal membaca video. Coba lagi.")
+
+    def poll(self):
+        try:
+            got = self.result.get_nowait()
+        except queue.Empty:
+            return self.after(150, self.poll)
+        if isinstance(got, str):
+            self.head.configure(text="Video tidak bisa dibaca")
+            return self.fail(got)
+        self.info = got
+        self.head.configure(text=got["title"][:160])
+        self.sub.configure(text=", ".join(x for x in (
+            got["by"][:60], duration(got["duration"]) if got["duration"] else "") if x))
+        if not got["has_video"]:
+            self.kind.set("Musik MP3")
+            self.kind.configure(state="disabled")
+        self.fill()
+
+    def fill(self):
+        if not self.info:
+            return
+        if self.kind.get() == "Musik MP3":
+            self.options = dict(self.MP3)
+        else:
+            extra = {2160: " (4K)", 1440: " (2K)", 1080: " (Full HD)", 720: " (HD)"}
+            self.options = {f"{r}p{extra.get(r, '')}" + (f", sekitar {size(n)}" if n else ""): r
+                            for r, n in self.info["video"]} or {"Terbaik yang tersedia": 0}
+        self.quality.configure(values=list(self.options))
+        self.quality.set(next(iter(self.options)))
+
+    def go(self, scheduled=False):
+        if not self.info:
+            return self.fail("Tunggu sampai video selesai dibaca.")
+        audio = self.kind.get() == "Musik MP3"
+        if audio and not self.info["has_audio"]:
+            return self.fail("Video ini tidak punya suara.")
+        self.app.m.add_video(self.url, audio=audio, quality=self.options[self.quality.get()],
+                             label=self.info["title"], folder=self.out, headers=self.headers, scheduled=scheduled)
+        self.destroy()
+        self.app.set_filter("Semua")
 
 
 class SettingsDialog(Dialog):
@@ -487,13 +587,24 @@ class SettingsDialog(Dialog):
         self.stop = self.entry(s["schedule_stop"], master=f, width=90)
         self.stop.grid(row=1, column=3)
         text("Tampilan", width=180).grid(row=2, column=0, sticky="w", pady=(8, 4))
-        self.theme = ctk.CTkSegmentedButton(
-            f, values=list(self.THEMES), font=F(14), height=36, corner_radius=12, fg_color=SOFT,
-            unselected_color=SOFT, unselected_hover_color=SOFT_HOVER, selected_color=MANGO,
-            selected_hover_color=MANGO_HOVER, text_color=INK)
+        self.theme = self.choices(list(self.THEMES), master=f)
         self.theme.set(next(k for k, v in self.THEMES.items() if v == s["theme"]))
         self.theme.grid(row=2, column=1, columnspan=4, sticky="w", pady=(8, 4))
+        g = ctk.CTkFrame(self.body, fg_color="transparent")
+        g.pack(fill="x", pady=(14, 0))
+        self.module = button(g, "Perbarui modul video", self.update_module)
+        self.module.pack(side="left")
+        button(g, "Tentang dan pembaruan", lambda: (self.destroy(), AboutDialog(app))).pack(side="left", padx=8)
         self.finish(("Batal", self.destroy, False), ("Simpan", self.save, True))
+
+    def update_module(self):
+        self.module.configure(state="disabled", text="Memperbarui…")
+        self.app.background(video.update, self.module_done)
+
+    def module_done(self, text):
+        self.app.toast(text, 8)
+        if self.winfo_exists():
+            self.module.configure(state="normal", text="Perbarui modul video")
 
     def save(self):
         limit = self.limit.get().strip()
@@ -518,6 +629,37 @@ class SettingsDialog(Dialog):
         self.app.m.save()
         self.destroy()
         ctk.set_appearance_mode(self.app.m.settings["theme"])
+
+
+class AboutDialog(Dialog):
+    def __init__(self, app):
+        super().__init__(app, "Artia Downloader")
+        self.note(f"Versi {VERSION}\n© 2026 Artia Corp. Semua hak dilindungi.")
+        self.auto = self.switch("Perbarui aplikasi secara otomatis", app.m.settings["auto_update"])
+        self.auto.configure(command=lambda: app.m.apply_settings({"auto_update": bool(self.auto.get())}))
+        self.note("Versi baru diunduh di latar belakang, lalu dipasang saat aplikasi ditutup.")
+        f = ctk.CTkFrame(self.body, fg_color="transparent")
+        f.pack(fill="x", pady=(18, 0))
+        self.check = button(f, "Periksa pembaruan", self.look)
+        self.check.pack(side="left")
+        button(f, "Lisensi", lambda: open_path(os.path.join(HERE, "LICENSE.txt"))).pack(side="left", padx=8)
+        button(f, "Komponen pihak ketiga", lambda: open_path(os.path.join(HERE, "PIHAK-KETIGA.txt"))).pack(side="left")
+        self.finish(("Tutup", self.destroy, True))
+
+    def look(self):
+        if not pembaruan.installed():
+            return self.fail("Pembaruan otomatis hanya untuk aplikasi yang dipasang lewat pemasang Windows.")
+        self.check.configure(state="disabled", text="Memeriksa…")
+        self.app.background(lambda: pembaruan.fetch(self.app.m.limiter, self.app.stop) or "Sudah versi terbaru.",
+                            self.found)
+
+    def found(self, got):
+        if isinstance(got, dict):
+            self.app.update_ready(got)
+            got = f"Versi {got['version']} siap dipasang."
+        if self.winfo_exists():
+            self.check.configure(state="normal", text="Periksa pembaruan")
+            self.problem.configure(text=got, text_color=INK)
 
 
 class UrlDialog(Dialog):
@@ -606,6 +748,12 @@ class App(ctk.CTk):
         if background:
             self.withdraw()                                    # tampil di taskbar tanpa merebut layar
             self.after(200, lambda: self.state() == "withdrawn" and self.iconify())
+        self.stop = threading.Event()
+        bridge.extension_version = self._extension_version()
+        pembaruan.clean()
+        if pembaruan.ready() and pembaruan.installed():
+            self.update_ready(pembaruan.ready())
+        pembaruan.watch(self.m.settings, self.m.limiter, self.stop, lambda d: self.inbox.put(("update", d)))
         self.loop()
 
     def _build(self):
@@ -637,6 +785,7 @@ class App(ctk.CTk):
                 w.bind("<Button-1>", lambda e, f=f: self.set_filter(f))
             self.side[f] = (row, name, count)
         button(side, "Pengaturan", lambda: SettingsDialog(self), width=190).pack(side="bottom")
+        self.update_btn = button(side, "Perbarui sekarang", self.update_now, True, width=190)
         self.ext_btn = button(side, "Pasang di Chrome", lambda: ExtensionDialog(self), True, width=190)
         if not self.m.settings["extension_seen"]:
             self.ext_btn.pack(side="bottom", pady=(0, 8))
@@ -661,7 +810,7 @@ class App(ctk.CTk):
         bar.grid(row=1, column=0, columnspan=2, sticky="ew", padx=20, pady=(0, 20))
         self.quick = ctk.CTkEntry(bar, height=46, corner_radius=23, font=F(15), border_width=0, fg_color=CARD,
                                   text_color=INK, placeholder_text_color=MUTED,
-                                  placeholder_text="Tempel link file di sini")
+                                  placeholder_text="Tempel link file, YouTube, atau media sosial di sini")
         self.quick.pack(side="left", fill="x", expand=True)
         self.quick.bind("<Return>", lambda e: self.quick_add())
         ctk.CTkButton(bar, text="Unduh", command=self.quick_add, height=46, width=110, corner_radius=23,
@@ -697,8 +846,12 @@ class App(ctk.CTk):
             return self.open_add()
         if not all(engine.valid_url(u) for u in urls):
             return self.toast("Link harus diawali http:// atau https://")
-        for u in dict.fromkeys(urls):
-            self.m.add(u)
+        urls = list(dict.fromkeys(urls))
+        if len(urls) == 1 and video.is_site(urls[0]):
+            VideoDialog(self, urls[0])
+        else:
+            for u in urls:
+                (self.m.add_video if video.is_site(u) else self.m.add)(u)
         self.quick.delete(0, "end")
         self.focus_set()
         self.quick._activate_placeholder()
@@ -774,8 +927,13 @@ class App(ctk.CTk):
             return
         self.last_clip = clip
         links = [x for x in clip.split() if engine.valid_url(x)
-                 and engine.category_of(x.split("?")[0].split("/")[-1]) not in ("Lainnya", "Gambar")]
-        if links and not any(isinstance(w, Dialog) for w in self.winfo_children()):
+                 and (video.is_video_link(x)
+                      or engine.category_of(x.split("?")[0].split("/")[-1]) not in ("Lainnya", "Gambar"))]
+        if not links or any(isinstance(w, Dialog) for w in self.winfo_children()):
+            return
+        if len(links) == 1 and video.is_video_link(links[0]):
+            VideoDialog(self, links[0])
+        else:
             AddDialog(self, [{"url": u, "headers": {}} for u in links])
 
     # ---------- pembaruan berkala ----------
@@ -787,6 +945,11 @@ class App(ctk.CTk):
                     self.from_browser(x)
                 elif kind == "show":
                     self.to_front()
+                elif kind == "call":
+                    x()
+                elif kind == "update":
+                    self.update_ready(x)
+                    self.toast(f"Versi {x['version']} siap. Dipasang otomatis saat aplikasi ditutup.", 8)
                 else:
                     self.toast(f"Selesai: {x.name}")
                     self.bell()
@@ -817,6 +980,10 @@ class App(ctk.CTk):
         if not self.m.settings["extension_seen"]:
             self.m.apply_settings({"extension_seen": True})
             self.ext_btn.pack_forget()
+        clips = [x for x in items if x.get("video")]
+        if clips:
+            self.to_front()
+            return VideoDialog(self, clips[0]["url"], clips[0]["headers"])
         if not self.m.settings["auto_browser"]:
             self.to_front()
             return AddDialog(self, items)
@@ -907,8 +1074,49 @@ class App(ctk.CTk):
         self.shut()
 
     def shut(self):
+        """Tutup aplikasi. Pembaruan yang sudah siap dipasang diam-diam setelahnya."""
+        self.stop.set()
         self.m.close()
+        if self.m.settings["auto_update"]:
+            pembaruan.install(relaunch=False)
         self.destroy()
+
+    # ---------- pembaruan aplikasi ----------
+    def background(self, work, then):
+        """Jalankan work di thread lain, lalu then(hasil) di thread tampilan."""
+        def run():
+            try:
+                got = work()
+            except engine.Fatal as e:
+                got = str(e)
+            self.inbox.put(("call", lambda: then(got)))
+        threading.Thread(target=run, daemon=True).start()
+
+    def update_ready(self, d):
+        self.update_btn.configure(text=f"Perbarui ke {d['version']}")
+        if not self.update_btn.winfo_manager():
+            self.update_btn.pack(side="bottom", pady=(0, 8))
+
+    def update_now(self):
+        if any(d.status == ACTIVE and not d.resumable for d in self.m.items):
+            return Confirm(self, "Perbarui sekarang?", "Ada unduhan yang tidak bisa dilanjutkan dan harus mulai dari "
+                           "awal lagi.", "Perbarui", self.do_update)
+        self.do_update()
+
+    def do_update(self):
+        if not pembaruan.install(relaunch=True):
+            return self.toast("Pembaruan gagal dibuka. Coba periksa pembaruan lagi.")
+        self.stop.set()
+        self.m.close(resume=True)
+        self.destroy()
+
+    @staticmethod
+    def _extension_version():
+        try:
+            with open(os.path.join(APP_DIR, "extension", "manifest.json"), encoding="utf-8") as f:
+                return json.load(f)["version"]
+        except (OSError, ValueError, KeyError):
+            return ""
 
 
 def main():
@@ -921,6 +1129,10 @@ def main():
         if bridge.already_running(show=not background):
             return
         connected = False                                      # port dipakai program lain
+    waiting = pembaruan.ready()
+    if waiting and not background and connected and waiting.get("tries", 0) < 2 and engine.saved("auto_update") \
+            and pembaruan.install(relaunch=True):              # belum sempat dipasang saat komputer dimatikan
+        return
     App(background, inbox, connected).mainloop()
 
 

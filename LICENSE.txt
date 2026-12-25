@@ -1,0 +1,47 @@
+LISENSI ARTIA DOWNLOADER
+
+Hak Cipta (c) 2026 Artia Corp. Semua hak dilindungi.
+
+"Perangkat Lunak" adalah aplikasi Artia Downloader, ekstensi browsernya,
+kode sumbernya, dan dokumentasinya. Dengan memasang atau memakai Perangkat
+Lunak, Anda menyetujui ketentuan di bawah ini.
+
+1. IZIN PEMAKAIAN
+   Artia Corp mengizinkan Anda memasang dan memakai Perangkat Lunak secara
+   gratis, di jumlah komputer berapa pun, untuk keperluan pribadi maupun
+   di tempat kerja. Izin ini tidak eksklusif dan tidak dapat dialihkan.
+
+2. BATASAN
+   Tanpa izin tertulis dari Artia Corp, Anda tidak boleh:
+   a. menjual, menyewakan, atau melisensikan ulang Perangkat Lunak;
+   b. menyebarkan versi yang sudah diubah, atau karya turunannya;
+   c. menghapus atau mengganti keterangan hak cipta; atau
+   d. memakai nama atau logo Artia untuk produk lain.
+   Membagikan tautan ke halaman unduhan resmi diperbolehkan.
+
+3. KODE SUMBER
+   Kode sumber dapat dilihat umum untuk keterbukaan dan pemeriksaan
+   keamanan. Hal itu tidak memberikan hak selain yang tertulis di sini.
+
+4. KOMPONEN PIHAK KETIGA
+   Perangkat Lunak menyertakan komponen milik pihak lain dengan lisensinya
+   masing-masing, yang tercantum di PIHAK-KETIGA.txt. Lisensi ini tidak
+   mengurangi hak Anda atas komponen tersebut, termasuk hak mengganti
+   komponen LGPL dan melakukan rekayasa balik untuk memeriksa perubahan itu.
+
+5. PEMBARUAN
+   Perangkat Lunak dapat memeriksa, mengunduh, dan memasang versi baru secara
+   otomatis. Fitur ini bisa dimatikan di dalam aplikasi.
+
+6. TANGGUNG JAWAB PENGGUNA
+   Anda bertanggung jawab atas isi yang Anda unduh, termasuk mematuhi hak
+   cipta dan ketentuan situs asalnya.
+
+7. TANPA JAMINAN
+   Perangkat Lunak diberikan "apa adanya", tanpa jaminan apa pun. Sejauh
+   diizinkan hukum, Artia Corp tidak bertanggung jawab atas kerugian yang
+   timbul dari pemakaian Perangkat Lunak.
+
+8. PENGAKHIRAN
+   Izin ini berakhir jika Anda melanggar ketentuannya. Setelah berakhir,
+   Anda harus berhenti memakai dan menghapus Perangkat Lunak.

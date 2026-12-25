@@ -47,6 +47,7 @@ DEFAULTS = {
     "clipboard": True,
     "theme": "system",
     "auto_browser": True,
+    "auto_update": True,
     "extension_seen": False,
     "schedule_start": "23:00",
     "schedule_stop": "06:00",
@@ -245,6 +246,11 @@ class Download:
     @property
     def part(self):
         return self.path + ".artia"
+
+    def cleanup(self):
+        """Buang bagian yang belum selesai."""
+        if self.name and self.folder:
+            _unlink(self.part)
 
     @property
     def got(self):
@@ -537,6 +543,15 @@ def data_dir():
     return os.path.join(base, "Artia Downloader")
 
 
+def saved(key):
+    """Baca satu pengaturan tanpa membuka seluruh aplikasi."""
+    try:
+        with open(os.path.join(data_dir(), "data.json"), encoding="utf-8") as f:
+            return json.load(f)["settings"][key]
+    except (OSError, ValueError, KeyError, TypeError):
+        return DEFAULTS[key]
+
+
 def in_window(start, stop, now=None):
     now = now or datetime.datetime.now().strftime("%H:%M")
     return start <= now < stop if start <= stop else (now >= start or now < stop)
@@ -556,6 +571,7 @@ class Manager:
         self.done_callback = None
         self._import_old()
         self._load()
+        self._continue()
         self.apply_settings({})
         self._closing = threading.Event()
         self._ticker = threading.Thread(target=self._tick_loop, daemon=True)
@@ -585,11 +601,30 @@ class Manager:
             with open(self.file, encoding="utf-8") as f:
                 d = json.load(f)
             self.settings.update({k: v for k, v in d["settings"].items() if k in DEFAULTS})
-            self.items = [Download.from_dict(self, x) for x in d["items"]]
+            self.items = [self._item(x) for x in d["items"]]
         except FileNotFoundError:
             pass
         except (ValueError, KeyError, TypeError):
             os.replace(self.file, self.file + ".rusak")
+
+    def _continue(self):
+        """Lanjutkan unduhan yang terpotong oleh pembaruan aplikasi."""
+        path = os.path.join(self.dir, "lanjut.json")
+        try:
+            with open(path, encoding="utf-8") as f:
+                ids = json.load(f)
+            os.unlink(path)
+        except (OSError, ValueError):
+            return
+        for d in self.items:
+            if d.id in ids:
+                self.resume(d)
+
+    def _item(self, d):
+        if d.get("video"):
+            from video import Video
+            return Video.from_dict(self, d)
+        return Download.from_dict(self, d)
 
     def save(self):
         with self.save_lock:
@@ -620,13 +655,15 @@ class Manager:
                 return cand
             cand, n = f"{stem} ({n}){ext}", n + 1
 
+    def folder_for(self, name):
+        folder = self.settings["folder"]
+        return os.path.join(folder, category_of(name)) if self.settings["by_category"] else folder
+
     def reserve(self, d, name):
         with self.lock:
             name = d.name or name
             if not d.folder:
-                d.folder = self.settings["folder"]
-                if self.settings["by_category"]:
-                    d.folder = os.path.join(d.folder, category_of(name))
+                d.folder = self.folder_for(name)
             d.name = self.free_name(d.folder, name, d)
 
     # ---------- perintah ----------
@@ -634,7 +671,17 @@ class Manager:
         if not valid_url(url.strip()):
             raise ValueError("Alamat harus diawali http:// atau https://")
         kw.setdefault("connections", self.settings["connections"])
-        d = Download(self, url, **kw)
+        return self._append(Download(self, url, **kw))
+
+    def add_video(self, url, **kw):
+        """Video atau lagu dari YouTube dan media sosial; pilihannya ada di video.Video."""
+        if not valid_url(url.strip()):
+            raise ValueError("Alamat harus diawali http:// atau https://")
+        from video import Video
+        kw.setdefault("connections", self.settings["connections"])
+        return self._append(Video(self, url, **kw))
+
+    def _append(self, d):
         with self.lock:
             self.items.append(d)
         self.dirty = True
@@ -659,13 +706,11 @@ class Manager:
 
     def restart(self, d):
         old = d.run
-        part = d.part if d.name else None
         d.halt(PAUSED)
 
         def work():
             _finish(old)
-            if part:
-                _unlink(part)
+            d.cleanup()
             d.reset()
             d.status, d.error = QUEUED, ""
             self.dirty = True
@@ -681,11 +726,10 @@ class Manager:
 
         def work():
             _finish(d.run)
-            if d.name and d.folder:
-                if not done:
-                    _unlink(d.part)
-                elif delete_file:
-                    _unlink(d.path)
+            if not done:
+                d.cleanup()
+            elif delete_file and d.name and d.folder:
+                _unlink(d.path)
         t = threading.Thread(target=work, daemon=True)
         t.start()
         return t
@@ -742,9 +786,14 @@ class Manager:
                 d.start()
                 free -= 1
 
-    def close(self):
+    def close(self, resume=False):
+        """resume=True: unduhan yang sedang berjalan dilanjutkan sendiri saat aplikasi dibuka lagi."""
         self._closing.set()
         self._ticker.join(3)
+        if resume:
+            ids = [d.id for d in self.items if d.status in (ACTIVE, QUEUED)]
+            with open(os.path.join(self.dir, "lanjut.json"), "w", encoding="utf-8") as f:
+                json.dump(ids, f)
         for d in list(self.items):
             if d.status in (ACTIVE, QUEUED):
                 d.halt(SCHEDULED if d.scheduled else PAUSED)

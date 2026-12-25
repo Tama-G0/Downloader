@@ -1,0 +1,94 @@
+name: Rilis
+
+# Setiap perubahan dibuat dan diuji di Windows. Di main, kalau nomor di versi.py belum pernah dirilis,
+# pemasangnya diterbitkan ke Releases dan aplikasi yang sudah terpasang memperbarui diri dari sana.
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rilis-${{ github.ref }}
+
+jobs:
+  buat:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    outputs:
+      versi: ${{ steps.versi.outputs.versi }}
+    env:
+      PYTHONUTF8: 1
+      GITHUB_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Siapkan alat
+        shell: pwsh
+        run: |
+          pip install pyinstaller pillow
+          if (-not (Test-Path "C:\Program Files (x86)\NSIS\makensis.exe")) { choco install nsis -y --no-progress }
+          gcc --version
+      - id: versi
+        shell: bash
+        run: echo "versi=$(python -c 'from versi import VERSION; print(VERSION)')" >> "$GITHUB_OUTPUT"
+      - name: Buat pemasang
+        run: python windows/buat.py
+      - name: Uji mesin, pembaruan, dan video
+        shell: bash
+        run: |
+          export PATH="$PWD/windows/build/tools:$PATH" PYTHONPATH="$PWD/windows/build/tools/lib"
+          python test_engine.py
+          python test_pembaruan.py
+      - name: Buat versi lama tiruan untuk uji pembaruan
+        shell: bash
+        run: |
+          mv windows/Artia-Downloader-Setup.exe baru.exe
+          cp versi.py versi.asli
+          echo 'VERSION = "0.9.0"' > versi.py
+          python windows/buat.py
+          mv windows/Artia-Downloader-Setup.exe lama.exe
+          mv versi.asli versi.py
+      - name: Uji pemasang dan pembaruan otomatis
+        shell: bash
+        run: python windows/uji.py lama.exe 0.9.0 baru.exe ${{ steps.versi.outputs.versi }}
+      - run: mv baru.exe Artia-Downloader-Setup.exe
+        shell: bash
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pemasang
+          path: Artia-Downloader-Setup.exe
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: layar
+          path: layar-*.png
+          if-no-files-found: ignore
+
+  terbitkan:
+    needs: buat
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: v${{ needs.buat.outputs.versi }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: pemasang
+      - run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "$TAG sudah pernah dirilis. Naikkan nomor di versi.py untuk merilis lagi."
+          else
+            gh release create "$TAG" Artia-Downloader-Setup.exe --target "$GITHUB_SHA" \
+              --title "Artia Downloader ${TAG#v}" --generate-notes
+          fi

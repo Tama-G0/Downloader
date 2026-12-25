@@ -6,7 +6,10 @@ import re
 import threading
 import urllib.request
 
+from versi import VERSION
+
 PORT = 17654
+extension_version = ""                     # diisi aplikasi; ekstensi memuat ulang dirinya bila berbeda
 HEADERS = ("Cookie", "Referer", "User-Agent")
 _ORIGIN = re.compile(r"(chrome|moz)-extension://[\w-]+")
 
@@ -35,7 +38,7 @@ def start(on_add, on_show):
 
         def do_GET(self):
             if self.path == "/ping":
-                self.reply(200, {"app": "artia"})
+                self.reply(200, {"app": "artia", "version": VERSION, "extension": extension_version})
             elif self.path == "/show" and self.headers.get("X-Artia"):   # situs web tidak bisa mengirim header ini
                 on_show()
                 self.reply(200, {"ok": True})
@@ -57,7 +60,7 @@ def start(on_add, on_show):
                         raise ValueError
                     h = {k: re.sub(r"[\r\n]", "", str(v))
                          for k, v in (x.get("headers") or {}).items() if k in HEADERS and v}
-                    items.append({"url": url, "headers": h})
+                    items.append({"url": url, "headers": h, "video": x.get("video") is True})
             except (ValueError, KeyError, TypeError, AttributeError):
                 return self.reply(400, {"error": "data tidak valid"})
             on_add(items)

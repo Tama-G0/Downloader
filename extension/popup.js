@@ -13,3 +13,13 @@ fetch("http://127.0.0.1:17654/ping", { signal: AbortSignal.timeout(1500) })
   .catch(() => {
     status.textContent = "Artia Downloader sedang tertutup. Ia dibuka otomatis saat ada unduhan.";
   });
+
+const video = document.getElementById("video");
+chrome.tabs.query({ active: true, currentWindow: true }).then(([tab]) => {
+  video.disabled = !/^https?:/.test(tab?.url || "");
+  video.addEventListener("click", () => {
+    chrome.runtime.sendMessage({ video: tab.url });
+    video.textContent = "Dikirim ke Artia Downloader";
+    video.disabled = true;
+  });
+});

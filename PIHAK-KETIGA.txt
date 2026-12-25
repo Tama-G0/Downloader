@@ -1,0 +1,26 @@
+KOMPONEN PIHAK KETIGA DI ARTIA DOWNLOADER
+
+Komponen berikut tetap milik pembuatnya dan tunduk pada lisensinya sendiri.
+Teks lisensi FFmpeg, Deno, yt-dlp, dan Python ada di folder
+"_internal\tools\lisensi" di tempat aplikasi terpasang. Lisensi pustaka lain
+ada di folder "vendor" dan "fonts" di kode sumbernya:
+https://github.com/Tama-G0/Downloader
+
+Python              PSF License           https://www.python.org
+Tcl/Tk              Lisensi Tcl/Tk        https://www.tcl-lang.org
+CustomTkinter       MIT                   https://github.com/TomSchimansky/CustomTkinter
+darkdetect          BSD 3-Clause          https://github.com/albertosottile/darkdetect
+packaging           Apache 2.0 atau BSD   https://github.com/pypa/packaging
+certifi             MPL 2.0               https://github.com/certifi/python-certifi
+yt-dlp              Unlicense             https://github.com/yt-dlp/yt-dlp
+yt-dlp-ejs          Unlicense, MIT, ISC   https://github.com/yt-dlp/ejs
+FFmpeg              LGPL 3.0              https://ffmpeg.org
+Deno                MIT                   https://github.com/denoland/deno
+Plus Jakarta Sans   SIL OFL 1.1           https://github.com/tokotype/PlusJakartaSans
+PyInstaller         GPL 2.0 dengan pengecualian untuk aplikasi hasil kemasannya
+                                          https://pyinstaller.org
+
+FFmpeg dipakai sebagai program terpisah dan tidak diubah. Berkasnya berasal dari
+https://github.com/BtbN/FFmpeg-Builds (varian LGPL), yang juga memuat skrip
+pembuatannya; kode sumbernya ada di https://ffmpeg.org/download.html. Anda boleh
+mengganti berkas FFmpeg di "_internal\tools" dengan buatan Anda sendiri.
