@@ -1,0 +1,9 @@
+{
+  "name": "id.artia.host",
+  "description": "Membuka aplikasi Artia Downloader",
+  "path": "artia-host.exe",
+  "type": "stdio",
+  "allowed_origins": [
+    "chrome-extension://hajimjagpaoaejndljjmppkeddponcml/"
+  ]
+}

@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+*.artia
+windows/build/
+windows/*.exe
+*.spec
+*.pem

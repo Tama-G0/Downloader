@@ -1,0 +1,31 @@
+{
+  "manifest_version": 3,
+  "name": "Artia Downloader - penangkap unduhan",
+  "version": "1.2.0",
+  "description": "Mengirim unduhan dari browser ke aplikasi Artia Downloader di komputer ini.",
+  "minimum_chrome_version": "116",
+  "permissions": [
+    "downloads",
+    "contextMenus",
+    "cookies",
+    "storage",
+    "nativeMessaging",
+    "webRequest"
+  ],
+  "host_permissions": [
+    "http://*/*",
+    "https://*/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Artia Downloader"
+  },
+  "icons": {
+    "48": "icon48.png",
+    "128": "icon128.png"
+  },
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAqxksRJtlE7DzNkp948XfIH0Z4lNmWeo1rYHT4Wtchdea6uFztVUDxNly69YYmdVj9fe27HGly8V25Vzfu9AFpR/Ic8WPX2PYFJ8ps03wqyRlT4G6Aq7Pt2ADZ+HZPDmPEGdcJpRKxYT4+GiFURuI4lm9g+yr9UayHyi8fml19efnsFdFx4Oltv2uh6b7ZfxmoFGpxMnB2ZPzgVelO97zTvfAj9L0I8rVM6qD2ioybKARCs+IyL7avGbVKFh4spJBzhebXi6CUJSwMGSlpSk2j4L4boZVKEtyMSo9odZ1U0/NoiJnP297smy2BFlTM3L5CnO+dzWV9GP7w3T8sk7ojQIDAQAB"
+}
