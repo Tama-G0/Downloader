@@ -156,6 +156,6 @@ assert not left, left
 
 # 5. Hapus.
 close()
-subprocess.run([os.path.join(APP, "Hapus Artia Downloader.exe"), "/S", "_?=" + APP], check=True)
+subprocess.run(f'"{APP}\\Hapus Artia Downloader.exe" /S _?={APP}', check=True)      # NSIS menolak _?= yang dikutip
 assert registry() is None and not os.path.exists(EXE)
 print("Semua uji pemasang lolos")
