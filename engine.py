@@ -8,6 +8,7 @@ import http.client
 import json
 import mimetypes
 import os
+import queue
 import re
 import shutil
 import ssl
@@ -17,6 +18,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
+
+import keamanan
 
 CHUNK = 64 * 1024
 MIN_SPLIT = 1024 * 1024      # sisa minimum sebuah bagian agar layak dibelah dua
@@ -48,6 +51,7 @@ DEFAULTS = {
     "theme": "system",
     "auto_browser": True,
     "auto_update": True,
+    "scan": True,
     "extension_seen": False,
     "schedule_start": "23:00",
     "schedule_stop": "06:00",
@@ -86,6 +90,8 @@ def clean_url(url):
 
 
 def clean_name(name):
+    # Karakter pembalik arah teks bisa menyamarkan "gpj.exe" menjadi "exe.jpg".
+    name = re.sub("[\u200e\u200f\u202a-\u202e\u2066-\u2069]", "", name)
     name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", name).strip(" .")
     stem, ext = os.path.splitext(name)
     if re.fullmatch(r"(?i)con|prn|aux|nul|com\d|lpt\d", stem):
@@ -195,7 +201,8 @@ class Run:
 
 class Download:
     FIELDS = ("id", "url", "folder", "name", "total", "resumable", "probed", "etag", "status",
-              "error", "connections", "scheduled", "added", "finished", "referer")
+              "error", "connections", "scheduled", "added", "finished", "referer",
+              "scan", "threat")
 
     def __init__(self, manager, url, folder=None, name="", connections=8, headers=None,
                  scheduled=False):
@@ -213,6 +220,7 @@ class Download:
         self.total = None
         self.resumable = self.probed = False
         self.etag = self.error = ""
+        self.scan = self.threat = ""                   # hasil pindai, lihat keamanan.py
         self.added, self.finished = time.time(), None
         self.segments = []
         self.lock = threading.RLock()
@@ -283,6 +291,7 @@ class Download:
         with self.lock:
             self.segments, self.probed, self.total = [], False, None
             self.etag, self.finished = "", None
+            self.scan = self.threat = ""
 
     # ---------- jaringan ----------
     def _open(self, extra):
@@ -477,6 +486,7 @@ class Download:
                     return
                 if any(s.left > 0 for s in self.segments):
                     raise Fatal("Unduhan tidak lengkap. Coba lanjutkan lagi.")
+                keamanan.mark(self.part, self.url)
                 if os.path.exists(self.path):
                     old = self.part
                     self.name = self.m.free_name(self.folder, self.name, self)
@@ -484,6 +494,7 @@ class Download:
                 else:
                     os.replace(self.part, self.path)
                 self.total = self.got
+                self.scan = self.m.scan_state()
                 self.status, self.finished, self.speed = DONE, time.time(), 0.0
                 self.headers = {}
             self.m.on_done(self)
@@ -500,6 +511,8 @@ class Download:
 
 
 def explain(e):
+    if getattr(e, "winerror", None) in (225, 226):         # ERROR_VIRUS_INFECTED, ERROR_VIRUS_DELETED
+        return "Diblokir antivirus karena file ini terdeteksi berbahaya."
     code = getattr(e, "code", None)
     if code in (401, 403):
         return f"Akses ditolak ({code}). Link mungkin kedaluwarsa atau perlu login; ambil ulang dari browser."
@@ -568,14 +581,20 @@ class Manager:
         self.save_lock = threading.Lock()
         self.limiter = Limiter()
         self.dirty = False
-        self.done_callback = None
+        self.done_callback = self.threat_callback = None
+        self.scans = queue.Queue()
+        self._closing = threading.Event()
         self._import_old()
         self._load()
         self._continue()
         self.apply_settings({})
-        self._closing = threading.Event()
         self._ticker = threading.Thread(target=self._tick_loop, daemon=True)
         self._ticker.start()
+        for d in self.items:                            # pindaian yang terpotong saat aplikasi ditutup
+            if d.status == DONE and d.scan == keamanan.SCANNING:
+                self.scans.put(d)
+        self._scanner = threading.Thread(target=self._scan_loop, daemon=True)
+        self._scanner.start()
 
     # ---------- penyimpanan ----------
     def _import_old(self):
@@ -747,8 +766,45 @@ class Manager:
     # ---------- detak ----------
     def on_done(self, d):
         self.dirty = True
+        if d.scan == keamanan.SCANNING:
+            self.scans.put(d)
         if self.done_callback:
             self.done_callback(d)
+
+    # ---------- pindai ----------
+    def scan_state(self):
+        """Status pindai untuk file yang baru selesai."""
+        return keamanan.SCANNING if self.settings["scan"] and keamanan.scanner() else ""
+
+    def rescan(self, d):
+        if d.status == DONE and d.scan != keamanan.SCANNING:
+            d.scan, d.threat = keamanan.SCANNING, ""
+            self.dirty = True
+            self.scans.put(d)
+
+    def _scan_loop(self):
+        """Pindai satu per satu supaya komputer tidak terbebani."""
+        while True:
+            d = self.scans.get()
+            if d is None or self._closing.is_set():
+                return
+            with d.lock:
+                job = (d.path, d.finished)
+                if d not in self.items or d.status != DONE or d.scan != keamanan.SCANNING:
+                    continue
+            try:
+                got = keamanan.scan(d.path, self._closing)
+            except Exception:                           # satu file bermasalah tidak boleh menghentikan yang lain
+                got = keamanan.UNKNOWN, ""
+            if got is None:
+                return                                  # aplikasi ditutup; dipindai lagi saat dibuka
+            with d.lock:
+                if d not in self.items or d.status != DONE or (d.path, d.finished) != job:
+                    continue                            # sementara itu dihapus atau diunduh ulang
+                d.scan, d.threat = got
+            self.dirty = True
+            if got[0] == keamanan.THREAT and self.threat_callback:
+                self.threat_callback(d)
 
     def _tick_loop(self):
         saved = time.monotonic()
@@ -789,7 +845,9 @@ class Manager:
     def close(self, resume=False):
         """resume=True: unduhan yang sedang berjalan dilanjutkan sendiri saat aplikasi dibuka lagi."""
         self._closing.set()
+        self.scans.put(None)
         self._ticker.join(3)
+        self._scanner.join(3)
         if resume:
             ids = [d.id for d in self.items if d.status in (ACTIVE, QUEUED)]
             with open(os.path.join(self.dir, "lanjut.json"), "w", encoding="utf-8") as f:

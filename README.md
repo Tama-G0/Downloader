@@ -14,6 +14,7 @@ Pengelola unduhan untuk Windows dengan ekstensi Chrome. Satu file diambil lewat 
 - File dipisah otomatis ke folder Video, Musik, Dokumen, dan lainnya
 - Link kedaluwarsa bisa diganti tanpa mengulang dari nol
 - Video dari YouTube, TikTok, Instagram, Facebook, X, dan situs lain: MP4 dengan pilihan resolusi, atau MP3
+- File yang selesai dipindai dengan Microsoft Defender, dan ada peringatan sebelum membuka file program
 - Pembaruan otomatis tanpa memasang ulang
 - Mode terang dan gelap
 
@@ -27,6 +28,8 @@ Pengelola unduhan untuk Windows dengan ekstensi Chrome. Satu file diambil lewat 
 - Kecepatan hanya naik jika server membatasi kecepatan per koneksi. Batas paket internet tetap berlaku.
 - Sebagian server tidak mendukung lanjut. Kartu unduhannya akan memberi tahu; jika dijeda, unduhan mulai dari awal.
 - Cookie login dari browser hanya disimpan di memori, tidak ditulis ke disk.
+- Pemindaian memakai Microsoft Defender di Windows. Kalau antivirus lain yang aktif, kartunya bisa bertuliskan "Tidak bisa dipindai Defender". Hasil "tidak menemukan ancaman" bukan jaminan file pasti aman.
+- File ditandai "berasal dari internet" seperti di Chrome, jadi SmartScreen dan Protected View di Office bisa muncul saat file dibuka. Hanya nama situsnya yang dicatat.
 - Jadwal hanya berjalan selama aplikasi terbuka dan komputer tidak tidur.
 - Playlist sekaligus, siaran langsung, dan video ber-DRM seperti Netflix tidak didukung.
 - Kalau video tiba-tiba gagal, buka **Pengaturan**, lalu klik **Perbarui modul video**.
@@ -40,6 +43,7 @@ Perlu Python 3.11 atau lebih baru. Pustaka lain sudah ada di `vendor/`. Untuk fi
 ```
 python artia.pyw
 python test_engine.py
+python test_keamanan.py
 python test_pembaruan.py
 ```
 
@@ -63,11 +67,12 @@ GitHub Actions membuat pemasangnya, mengujinya di Windows, lalu menerbitkannya k
 | `artia.pyw` | Tampilan aplikasi |
 | `engine.py` | Mesin unduhan |
 | `video.py` | Unduhan video dan MP3, memakai yt-dlp dan FFmpeg |
+| `keamanan.py` | Pindai Defender, penanda dari internet, dan daftar jenis file program |
 | `pembaruan.py`, `versi.py` | Pembaruan otomatis dan nomor versi |
 | `bridge.py` | Penghubung ke ekstensi, hanya bisa diakses dari komputer yang sama |
 | `extension/` | Ekstensi Chrome |
 | `windows/` | Pemasang dan program kecil yang membuka aplikasi dari Chrome |
-| `test_engine.py`, `test_pembaruan.py`, `windows/uji.py` | Uji otomatis |
+| `test_engine.py`, `test_keamanan.py`, `test_pembaruan.py`, `windows/uji.py` | Uji otomatis |
 | `vendor/`, `fonts/` | Pustaka dan huruf pihak ketiga, beserta lisensinya |
 | `.github/workflows/rilis.yml` | Pembuatan, pengujian, dan penerbitan rilis |
 

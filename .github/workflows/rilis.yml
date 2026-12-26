@@ -44,6 +44,7 @@ jobs:
         run: |
           export PATH="$PWD/windows/build/tools:$PATH" PYTHONPATH="$PWD/windows/build/tools/lib"
           python test_engine.py
+          python test_keamanan.py
           python test_pembaruan.py
       - name: Buat versi lama tiruan untuk uji pembaruan
         shell: bash

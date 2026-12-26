@@ -114,6 +114,11 @@ subprocess.Popen([EXE])
 until(f"versi {old_v} berjalan", lambda: ping() == old_v)
 until("MP4 dan MP3 selesai di aplikasi terpasang",
       lambda: [x["status"] for x in data()["items"]] == ["selesai"] * 2)
+until("hasil video dipindai Defender dan dinyatakan aman",
+      lambda: [x.get("scan") for x in data()["items"]] == ["aman"] * 2)
+for x in data()["items"]:
+    with open(os.path.join(x["folder"], x["name"]) + ":Zone.Identifier") as f:
+        assert "ZoneId=3" in f.read(), x["name"]
 shot("berjalan")
 
 # 2. Rilis baru muncul: diunduh sendiri, lalu dipasang diam-diam saat aplikasi ditutup.

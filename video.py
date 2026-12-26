@@ -12,6 +12,7 @@ import urllib.request
 import zipfile
 
 import engine
+import keamanan
 from engine import ACTIVE, DONE, FAILED, PAUSED, Download, Fatal, Run, Segment
 
 HERE = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
@@ -349,6 +350,7 @@ class Video(Download):
             if not made or not os.path.exists(made[0].get("filepath") or ""):
                 raise Fatal("Unduhan tidak lengkap. Coba lanjutkan lagi.")
             result = made[0]["filepath"]
+            keamanan.mark(result, self.url)
             with self.lock:
                 self.name = os.path.splitext(self.name)[0] + os.path.splitext(result)[1]
                 if os.path.exists(self.path):
@@ -356,6 +358,7 @@ class Video(Download):
                 os.replace(result, self.path)
                 self.total = os.path.getsize(self.path)
                 self.segments = [Segment(0, self.total - 1, self.total)]
+                self.scan = self.m.scan_state()
                 self.status, self.finished, self.speed = DONE, time.time(), 0.0
                 self.headers = {}
             self.cleanup()

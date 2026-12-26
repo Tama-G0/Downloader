@@ -7,6 +7,7 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.parse
 
 HERE = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(1, os.path.join(HERE, "vendor"))
@@ -18,6 +19,7 @@ import customtkinter as ctk
 
 import bridge
 import engine
+import keamanan
 import pembaruan
 import video
 from engine import ACTIVE, DONE, FAILED, PAUSED, QUEUED, SCHEDULED
@@ -43,6 +45,11 @@ KIND = {"Video": "#E4553F", "Musik": "#7C5CE0", "Dokumen": "#2F7FE0", "Arsip": "
 
 LABEL = {QUEUED: "Menunggu giliran", PAUSED: "Dijeda", DONE: "Selesai", FAILED: "Gagal",
          SCHEDULED: "Terjadwal"}
+SCAN = {keamanan.SCANNING: "Sedang dipindai Microsoft Defender…",
+        keamanan.SAFE: "Defender tidak menemukan ancaman",
+        keamanan.THREAT: "Berbahaya menurut Microsoft Defender",
+        keamanan.UNKNOWN: "Tidak bisa dipindai Defender",
+        keamanan.GONE: "File sudah tidak ada, mungkin diamankan antivirus"}
 PAGE = 40
 FAMILY = "Segoe UI"
 _fonts = {}
@@ -271,7 +278,7 @@ class Card(ctk.CTkFrame):
             self.put(self.name, text=self.fit(d.title, max(120, room)))
         got, total = d.got, d.total
         if st == DONE:
-            info = f"{size(total)}, selesai {when(d.finished or d.added)}"
+            info = f"{size(total)}, selesai {when(d.finished or d.added)}" + (f". {SCAN[d.scan]}" if d.scan else "")
         elif st == FAILED:
             info = d.error
         elif st == ACTIVE and getattr(d, "stage", ""):
@@ -292,7 +299,8 @@ class Card(ctk.CTkFrame):
                 info += f", {size(got)}" + (f" dari {size(total)}" if total else "") + " sudah terunduh"
         if st in (ACTIVE, PAUSED) and d.probed and not d.resumable:
             info += ". Jika dijeda, mulai lagi dari awal."
-        self.put(self.info, text=info, text_color=BAD if st == FAILED else MUTED,
+        bad = st == FAILED or st == DONE and d.scan == keamanan.THREAT
+        self.put(self.info, text=info, text_color=BAD if bad else MUTED,
                  wraplength=int(max(200, room)) if st == FAILED else 0)
         self.put(self.info, justify="left")
         self.put(self.pct, text="" if st == DONE or not total else f"{int(got * 100 / total)}%")
@@ -329,6 +337,8 @@ class Card(ctk.CTkFrame):
         entries = []
         if done:
             entries += [("Buka file", lambda: app.open_file(d))]
+            if d.scan != keamanan.SCANNING and keamanan.scanner():
+                entries += [("Pindai dengan Defender", lambda: (m.rescan(d), app.refresh()))]
         if d.name:
             entries += [("Tampilkan di folder", lambda: show_in_folder(d.path))]
         if not done:
@@ -571,6 +581,7 @@ class SettingsDialog(Dialog):
         self.cat = self.switch("Pisahkan ke subfolder Video, Musik, Dokumen, dan lainnya", s["by_category"])
         self.clip = self.switch("Tawarkan unduhan saat saya menyalin link file", s["clipboard"])
         self.auto = self.switch("Langsung unduh dari browser tanpa bertanya", s["auto_browser"])
+        self.scan = self.switch("Pindai file dengan Microsoft Defender setelah selesai", s["scan"])
         self.conns = self.slider("Koneksi per file", 1, 32, s["connections"])
         self.active = self.slider("Unduhan bersamaan", 1, 10, min(10, s["max_active"]))
         f = ctk.CTkFrame(self.body, fg_color="transparent")
@@ -624,7 +635,7 @@ class SettingsDialog(Dialog):
         self.app.m.apply_settings({
             "folder": folder, "by_category": bool(self.cat.get()), "connections": self.conns.get(),
             "max_active": self.active.get(), "speed_limit_kb": int(limit), "clipboard": bool(self.clip.get()),
-            "auto_browser": bool(self.auto.get()),
+            "auto_browser": bool(self.auto.get()), "scan": bool(self.scan.get()),
             "schedule_start": times[0], "schedule_stop": times[1], "theme": self.THEMES[self.theme.get()]})
         self.app.m.save()
         self.destroy()
@@ -705,14 +716,15 @@ class ExtensionDialog(Dialog):
 
 
 class Confirm(Dialog):
-    def __init__(self, app, title, text, action, command):
+    def __init__(self, app, title, text, action, command, safe=False):
+        """safe=True: tombol utamanya Batal, untuk tindakan yang berisiko."""
         super().__init__(app, title, 440)
         self.note(text)
 
         def go():
             self.destroy()
             command()
-        self.finish(("Batal", self.destroy, False), (action, go, True))
+        self.finish(("Batal", self.destroy, safe), (action, go, not safe))
 
 
 # ---------- jendela utama ----------
@@ -734,6 +746,7 @@ class App(ctk.CTk):
         ctk.set_appearance_mode(self.m.settings["theme"])
         self.inbox = inbox or queue.Queue()
         self.m.done_callback = lambda d: self.inbox.put(("done", d))
+        self.m.threat_callback = lambda d: self.inbox.put(("threat", d))
         self.filter, self.limit, self.cards, self.order = "Semua", PAGE, {}, []
         self.last_clip, self.toast_job, self.ticks = self._read_clip(), None, 0
         self._build()
@@ -883,10 +896,40 @@ class App(ctk.CTk):
                 "Bersihkan", go)
 
     def open_file(self, d):
-        if os.path.exists(d.path):
+        if not os.path.exists(d.path):
+            return self.toast("File ini sudah dipindahkan atau dihapus.")
+        if d.scan == keamanan.THREAT:
+            return self.warn_threat(d)
+        if not keamanan.can_run(d.name):
+            return self.launch(d)
+        ext = d.name.rsplit(".", 1)[-1].lower()
+        host = urllib.parse.urlsplit(d.url).hostname or "situs tidak dikenal"
+        Confirm(self, "Buka file program?",
+                f"{d.name[:120]}\n\nFile .{ext} bisa menjalankan program dan mengubah komputer Anda. Buka hanya kalau "
+                f"Anda percaya sumbernya.\n\nDiunduh dari: {host[:80]}\n"
+                f"Hasil pindai: {SCAN.get(d.scan, 'Belum dipindai')}",
+                "Tetap buka", lambda: self.launch(d), safe=True)
+
+    def launch(self, d):
+        """Buka file. Hasil pindai diperiksa lagi karena bisa berubah selagi dialog terbuka."""
+        if d.scan == keamanan.THREAT:
+            return self.warn_threat(d)
+        try:
             open_path(d.path)
-        else:
-            self.toast("File ini sudah dipindahkan atau dihapus.")
+        except OSError:                                    # dibatalkan di SmartScreen, atau tidak ada aplikasinya
+            self.toast("File tidak jadi dibuka.")
+
+    def warn_threat(self, d):
+        def go():
+            path = d.path
+            self.m.remove(d, delete_file=True).join(5)
+            self.toast("File tidak bisa dihapus. Tutup program yang memakainya, lalu hapus dari folder."
+                       if os.path.exists(path) else "File berbahaya sudah dihapus.", 8)
+            self.refresh()
+        Confirm(self, "File berbahaya",
+                f"{d.name[:120]}\n\nMicrosoft Defender mendeteksi ancaman di file ini"
+                + (f": {d.threat[:100]}" if d.threat else "") + ".\n\nArtia tidak akan membukanya. Sebaiknya hapus "
+                "sekarang.", "Hapus file", go)
 
     def popup(self, entries, x, y):
         menu = tk.Menu(self, tearoff=0, font=(FAMILY, 11), bg=pick(CARD), fg=pick(INK), relief="flat", bd=6,
@@ -945,6 +988,10 @@ class App(ctk.CTk):
                     self.from_browser(x)
                 elif kind == "show":
                     self.to_front()
+                elif kind == "threat":
+                    self.refresh()
+                    self.to_front()
+                    self.warn_threat(x)
                 elif kind == "call":
                     x()
                 elif kind == "update":
