@@ -30,7 +30,7 @@ import os, sys, time
 sys.path.insert(0, sys.argv[1])
 import libtorrent as lt
 base, tracker, rate = sys.argv[2], sys.argv[3], int(sys.argv[4])
-s = lt.session({"listen_interfaces": "0.0.0.0:0", "enable_dht": False, "enable_lsd": False,
+s = lt.session({"listen_interfaces": "127.0.0.1:0", "enable_dht": False, "enable_lsd": False,
                 "enable_upnp": False, "enable_natpmp": False, "upload_rate_limit": rate})
 f = lt.ip_filter()
 f.add_rule("0.0.0.0", "255.255.255.255", 1 << lt.session.global_peer_class_id)
