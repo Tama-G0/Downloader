@@ -20,6 +20,13 @@ Plus Jakarta Sans   SIL OFL 1.1           https://github.com/tokotype/PlusJakart
 PyInstaller         GPL 2.0 dengan pengecualian untuk aplikasi hasil kemasannya
                                           https://pyinstaller.org
 
+Modul torrent tidak ikut di pemasang. Kalau Anda memasangnya dari menu Torrent,
+Artia mengunduh komponen ini langsung dari https://pypi.org/project/libtorrent:
+
+libtorrent          BSD 3-Clause          https://libtorrent.org
+Boost               Boost Software 1.0    https://www.boost.org
+OpenSSL             Apache 2.0            https://www.openssl.org
+
 FFmpeg dipakai sebagai program terpisah dan tidak diubah. Berkasnya berasal dari
 https://github.com/BtbN/FFmpeg-Builds (varian LGPL), yang juga memuat skrip
 pembuatannya; kode sumbernya ada di https://ffmpeg.org/download.html. Anda boleh

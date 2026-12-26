@@ -11,9 +11,12 @@ import urllib.parse
 
 HERE = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(1, os.path.join(HERE, "vendor"))
+if __name__ == "__main__" and "--modul-torrent" in sys.argv:   # proses torrent, tanpa jendela
+    import torrent_proses
+    sys.exit(torrent_proses.main(sys.argv[-1]))
 
 import tkinter as tk
-from tkinter import filedialog, font as tkfont
+from tkinter import filedialog, font as tkfont, ttk
 
 import customtkinter as ctk
 
@@ -21,6 +24,7 @@ import bridge
 import engine
 import keamanan
 import pembaruan
+import torrent
 import video
 from engine import ACTIVE, DONE, FAILED, PAUSED, QUEUED, SCHEDULED
 from versi import VERSION
@@ -270,7 +274,7 @@ class Card(ctk.CTkFrame):
         kind = engine.category_of(d.title)
         ext = d.title.rsplit(".", 1)[-1].upper() if "." in d.title else ""
         self.put(self.badge, fg_color=KIND[kind])
-        self.put(self.ext, text=ext if 0 < len(ext) <= 4 else "FILE")
+        self.put(self.ext, text=d.tag or ext if d.tag or 0 < len(ext) <= 4 else "FILE")
         k = ctk.ScalingTracker.get_widget_scaling(self)
         room = self.winfo_width() / k - 340 if self.winfo_width() > 50 else 380
         if self.fitted != (d.title, room):
@@ -289,6 +293,8 @@ class Card(ctk.CTkFrame):
             info = f"{size(got)} dari {size(total)}" if total else size(got)
             if d.speed > 0 and d.resumable:
                 info += f" dengan {size(d.speed)}/detik"
+                if isinstance(d, torrent.Torrent):
+                    info += f" dari {d.peers} pengguna"
                 if total:
                     info += f", {duration((total - got) / d.speed)} lagi"
         else:
@@ -336,14 +342,15 @@ class Card(ctk.CTkFrame):
         done = d.status == DONE
         entries = []
         if done:
-            entries += [("Buka file", lambda: app.open_file(d))]
+            entries += [("Buka folder" if os.path.isdir(d.path) else "Buka file", lambda: app.open_file(d))]
             if d.scan != keamanan.SCANNING and keamanan.scanner():
                 entries += [("Pindai dengan Defender", lambda: (m.rescan(d), app.refresh()))]
         if d.name:
             entries += [("Tampilkan di folder", lambda: show_in_folder(d.path))]
         if not done:
-            entries += [("Unduh saat jadwal", lambda: m.schedule(d)),
-                        ("Ganti link…", lambda: UrlDialog(app, d))]
+            entries += [("Unduh saat jadwal", lambda: m.schedule(d))]
+            if not isinstance(d, torrent.Torrent):
+                entries += [("Ganti link…", lambda: UrlDialog(app, d))]
         entries += [("Unduh ulang", lambda: m.restart(d)), ("Salin link", lambda: app.copy(d.url)), None,
                     ("Hapus dari daftar…", lambda: app.ask_remove(d))]
         app.popup(entries, x, y)
@@ -474,13 +481,19 @@ class AddDialog(Dialog):
         super().front()
         self.text.focus_set()
 
+    def folder_value(self):
+        return self.folder.get().strip() or None
+
     def go(self, scheduled=False):
         urls = list(dict.fromkeys(self.text.get("1.0", "end").split()))
+        if len(urls) == 1 and torrent.is_magnet(urls[0]):
+            self.destroy()
+            return self.app.open_torrent(urls[0], self.folder_value())
         bad = [u for u in urls if not engine.valid_url(u)]
         if not urls or bad:
             return self.fail("Link harus diawali http:// atau https://" + (f"\n{bad[0][:70]}" if bad else ""))
         name = self.name.get().strip() if len(urls) == 1 else ""
-        folder = self.folder.get().strip() or None
+        folder = self.folder_value()
         if len(urls) == 1 and video.is_site(urls[0]):
             self.destroy()
             return VideoDialog(self.app, urls[0], self.headers.get(urls[0]), folder)
@@ -566,6 +579,207 @@ class VideoDialog(Dialog):
             return self.fail("Video ini tidak punya suara.")
         self.app.m.add_video(self.url, audio=audio, quality=self.options[self.quality.get()],
                              label=self.info["title"], folder=self.out, headers=self.headers, scheduled=scheduled)
+        self.destroy()
+        self.app.set_filter("Semua")
+
+
+class TorrentDialog(Dialog):
+    """Pasang, pakai, dan hapus modul torrent."""
+
+    def __init__(self, app, source=""):
+        super().__init__(app, "Torrent")
+        self.source = source
+        if not torrent.installed():
+            old = torrent.outdated()
+            self.note("Modul torrent perlu diperbarui untuk versi Artia ini." if old else
+                      "Unduh isi link magnet dan file .torrent langsung di Artia. Fitur ini memakai modul tambahan "
+                      "sekitar 5 MB (libtorrent), dan bisa dihapus lagi kapan saja dari sini.")
+            self.note("Selama torrent berjalan, alamat IP Anda terlihat oleh pengguna torrent lain, dan Artia ikut "
+                      "mengunggah potongan file. Unggahan berhenti begitu unduhan selesai.\n\nWindows Firewall "
+                      "mungkin meminta izin. Unduhan biasanya tetap jalan walaupun Anda menolaknya.")
+            self.finish(("Tutup", self.destroy, False),
+                        ("Perbarui modul" if old else "Pasang modul torrent", self.install, True))
+            self.main = self.body.winfo_children()[-1].winfo_children()[0]
+            return
+        self.label("Link magnet")
+        self.link = self.entry(source, "magnet:?xt=urn:btih:…")
+        self.link.pack(fill="x")
+        f = ctk.CTkFrame(self.body, fg_color="transparent")
+        f.pack(fill="x", pady=(16, 0))
+        button(f, "Buka file .torrent…", self.choose).pack(side="left")
+        button(f, "Hapus modul torrent…", self.ask_uninstall).pack(side="right")
+        self.finish(("Tutup", self.destroy, False), ("Lihat isinya", self.go, True))
+        self.link.bind("<Return>", lambda e: self.go())
+
+    def install(self):
+        self.main.configure(state="disabled", text="Memasang…")
+        self.problem.configure(text="Mengunduh dan memeriksa modul…", text_color=INK)
+        self.app.background(torrent.install, self.installed)
+
+    def installed(self, text):
+        if torrent.installed():
+            self.app.toast(text)
+            if self.winfo_exists():
+                self.destroy()
+                self.app.open_torrent(self.source) if self.source else TorrentDialog(self.app)
+        elif self.winfo_exists():
+            self.main.configure(state="normal", text="Coba lagi")
+            self.problem.configure(text=text, text_color=BAD)
+        else:
+            self.app.toast(text, 8)
+
+    def choose(self):
+        p = filedialog.askopenfilename(parent=self, filetypes=[("File torrent", "*.torrent")])
+        if p:
+            self.destroy()
+            TorrentPickDialog(self.app, p)
+
+    def go(self):
+        link = self.link.get().strip()
+        if not torrent.is_magnet(link):
+            return self.fail("Tempel link yang diawali magnet:? atau buka file .torrent.")
+        self.destroy()
+        TorrentPickDialog(self.app, link)
+
+    def ask_uninstall(self):
+        app = self.app
+        self.destroy()
+        left = sum(isinstance(d, torrent.Torrent) and d.status != DONE for d in app.m.items)
+
+        def go():
+            app.toast("Menghapus modul torrent…", 60)
+            app.background(lambda: torrent.remove(app.m), lambda text: (app.toast(text, 8), app.refresh()))
+        Confirm(app, "Hapus modul torrent?",
+                "File yang sudah selesai diunduh tetap ada. Modulnya bisa dipasang lagi kapan saja."
+                + (f"\n\n{left} unduhan torrent yang belum selesai akan dijeda, dan bisa dilanjutkan setelah modul "
+                   "dipasang lagi." if left else ""), "Hapus modul", go)
+
+
+class TorrentPickDialog(Dialog):
+    """Tampilkan isi torrent dan pilih file yang mau diunduh."""
+
+    def __init__(self, app, source, folder=None):
+        super().__init__(app, "Unduh torrent", 620)
+        self.source, self.info, self.on, self.sent = source, None, set(), False
+        self.head = ctk.CTkLabel(self.body, text="Membaca isi torrent…", font=F(15, True), text_color=INK,
+                                 anchor="w", justify="left", wraplength=600)
+        self.head.pack(fill="x")
+        self.sub = ctk.CTkLabel(self.body, text="Link magnet bisa butuh beberapa menit kalau pembaginya sedikit."
+                                if torrent.is_magnet(source) else "", font=F(13), text_color=MUTED, anchor="w")
+        self.sub.pack(fill="x")
+        k = ctk.ScalingTracker.get_widget_scaling(self)
+        style = ttk.Style(self)
+        style.theme_use("clam")
+        style.configure("Artia.Treeview", background=pick(FIELD), fieldbackground=pick(FIELD), foreground=pick(INK),
+                        borderwidth=0, relief="flat", rowheight=round(28 * k), font=(FAMILY, -round(13 * k)))
+        style.map("Artia.Treeview", background=[("selected", pick(SOFT))], foreground=[("selected", pick(INK))])
+        style.layout("Artia.Treeview", [("Treeview.treearea", {"sticky": "nswe"})])
+        box = ctk.CTkFrame(self.body, fg_color=FIELD, corner_radius=12)
+        box.pack(fill="x", pady=(8, 0))
+        self.tree = ttk.Treeview(box, style="Artia.Treeview", show="tree", columns=("ukuran",), height=8,
+                                 selectmode="browse")
+        self.tree.column("#0", width=round(490 * k), stretch=True)
+        self.tree.column("ukuran", width=round(90 * k), stretch=False, anchor="e")
+        bar = ctk.CTkScrollbar(box, command=self.tree.yview, fg_color="transparent", button_color=SOFT_HOVER,
+                               button_hover_color=WATER)
+        self.tree.configure(yscrollcommand=bar.set)
+        bar.pack(side="right", fill="y", pady=8, padx=(0, 4))
+        self.tree.pack(side="left", fill="both", expand=True, padx=(8, 0), pady=8)
+        self.tree.bind("<ButtonRelease-1>", lambda e: self.toggle(self.tree.identify_row(e.y)))
+        self.tree.bind("<space>", lambda e: self.toggle(self.tree.focus()))
+        f = ctk.CTkFrame(self.body, fg_color="transparent")
+        f.pack(fill="x", pady=(8, 0))
+        self.sum = ctk.CTkLabel(f, text="", font=F(13), text_color=MUTED, anchor="w")
+        self.sum.pack(side="left")
+        self.all = button(f, "Kosongkan pilihan", self.toggle_all)
+        self.label("Simpan di")
+        self.folder = self.folder_row(folder or "", "Otomatis, di folder Torrent"
+                                      if app.m.settings["by_category"] else "Otomatis, di folder unduhan")
+        self.note("Alamat IP Anda terlihat oleh pengguna torrent lain selama mengunduh. Unduh hanya yang boleh "
+                  "dibagikan pemiliknya.")
+        self.finish(("Batal", self.destroy, False),
+                    (f"Unduh jam {app.m.settings['schedule_start']}", lambda: self.go(True), False),
+                    ("Unduh sekarang", self.go, True))
+        self.gone, self.result = threading.Event(), queue.Queue()
+        threading.Thread(target=self.read, daemon=True).start()
+        self.poll()
+
+    def destroy(self):
+        self.gone.set()
+        if self.info and not self.sent:
+            torrent.discard(self.info)
+        super().destroy()
+
+    def read(self):
+        try:
+            got = torrent.inspect(self.source, self.gone, self.app.m.dir)
+        except engine.Fatal as e:
+            got = str(e)
+        except Exception:
+            got = "Gagal membaca torrent. Coba lagi."
+        if self.gone.is_set() and isinstance(got, dict):
+            return torrent.discard(got)
+        self.result.put(got)
+
+    def poll(self):
+        try:
+            got = self.result.get_nowait()
+        except queue.Empty:
+            return self.after(150, self.poll)
+        if isinstance(got, str):
+            self.head.configure(text="Torrent tidak bisa dibaca")
+            self.sub.configure(text="")
+            return self.fail(got)
+        self.info = got
+        files = got["files"]
+        self.head.configure(text=got["name"][:160])
+        risky = sum(keamanan.can_run(p) for _, p, _ in files)
+        self.sub.configure(text=f"{len(files)} file" + (
+            f", termasuk {risky} file program. Buka hanya kalau Anda percaya sumbernya." if risky else ""),
+            text_color=BAD if risky else MUTED)
+        self.on = {i for i, _, _ in files}
+        for i, path, n in files:
+            name = path.split("/", 1)[-1]
+            self.tree.insert("", "end", iid=str(i), values=(size(n),), text="")
+            self.show(i, name)
+        if len(files) > 1:
+            self.all.pack(side="right")
+        self.names = {i: p.split("/", 1)[-1] for i, p, _ in files}
+        self.count()
+
+    def show(self, i, name):
+        self.tree.item(str(i), text=("☑  " if i in self.on else "☐  ") + name)
+
+    def toggle(self, row):
+        if row:
+            self.on ^= {int(row)}
+            self.show(int(row), self.names[int(row)])
+            self.count()
+
+    def toggle_all(self):
+        self.on = set() if self.on else set(self.names)
+        for i, name in self.names.items():
+            self.show(i, name)
+        self.count()
+
+    def count(self):
+        total = sum(n for i, _, n in self.info["files"] if i in self.on)
+        self.sum.configure(text=f"{len(self.on)} dipilih, {size(total)}")
+        self.all.configure(text="Kosongkan pilihan" if self.on else "Pilih semua")
+
+    def go(self, scheduled=False):
+        if not self.info:
+            return self.fail("Tunggu sampai isi torrent selesai dibaca.")
+        if not self.on:
+            return self.fail("Pilih minimal satu file.")
+        folder = self.folder.get().strip() or None
+        if folder and not os.path.isabs(folder):
+            return self.fail("Pilih folder yang valid.")
+        try:
+            self.app.m.add_torrent(self.info, self.on, folder=folder, scheduled=scheduled)
+        except (OSError, ValueError) as e:
+            return self.fail(f"Torrent tidak bisa ditambahkan: {e}")
+        self.sent = True
         self.destroy()
         self.app.set_filter("Semua")
 
@@ -741,7 +955,7 @@ class App(ctk.CTk):
                       "TkDefaultFont")
         self.title("Artia Downloader")
         self.geometry("1080x720")
-        self.minsize(820, 560)
+        self.minsize(820, 680)
         self.m = engine.Manager()
         ctk.set_appearance_mode(self.m.settings["theme"])
         self.inbox = inbox or queue.Queue()
@@ -798,6 +1012,7 @@ class App(ctk.CTk):
                 w.bind("<Button-1>", lambda e, f=f: self.set_filter(f))
             self.side[f] = (row, name, count)
         button(side, "Pengaturan", lambda: SettingsDialog(self), width=190).pack(side="bottom")
+        button(side, "Torrent", lambda: TorrentDialog(self), width=190).pack(side="bottom", pady=(0, 8))
         self.update_btn = button(side, "Perbarui sekarang", self.update_now, True, width=190)
         self.ext_btn = button(side, "Pasang di Chrome", lambda: ExtensionDialog(self), True, width=190)
         if not self.m.settings["extension_seen"]:
@@ -857,6 +1072,13 @@ class App(ctk.CTk):
         urls = self.quick.get().split()
         if not urls:
             return self.open_add()
+        if len(urls) == 1 and torrent.is_magnet(urls[0]):
+            self.quick.delete(0, "end")
+            self.focus_set()
+            self.quick._activate_placeholder()
+            return self.open_torrent(urls[0])
+        if any(torrent.is_magnet(u) for u in urls):
+            return self.toast("Tempel link magnet satu per satu.")
         if not all(engine.valid_url(u) for u in urls):
             return self.toast("Link harus diawali http:// atau https://")
         urls = list(dict.fromkeys(urls))
@@ -869,6 +1091,12 @@ class App(ctk.CTk):
         self.focus_set()
         self.quick._activate_placeholder()
         self.set_filter("Semua")
+
+    def open_torrent(self, source, folder=None):
+        if torrent.installed():
+            TorrentPickDialog(self, source, folder)
+        else:
+            TorrentDialog(self, source)
 
     def open_add(self):
         text = "\n".join(self.quick.get().split())
@@ -900,10 +1128,15 @@ class App(ctk.CTk):
             return self.toast("File ini sudah dipindahkan atau dihapus.")
         if d.scan == keamanan.THREAT:
             return self.warn_threat(d)
+        if d.name.lower().endswith(".torrent") and torrent.installed() and os.path.isfile(d.path):
+            return self.open_torrent(d.path)
+        if os.path.isdir(d.path):
+            return self.launch(d)
         if not keamanan.can_run(d.name):
             return self.launch(d)
         ext = d.name.rsplit(".", 1)[-1].lower()
-        host = urllib.parse.urlsplit(d.url).hostname or "situs tidak dikenal"
+        host = "torrent" if isinstance(d, torrent.Torrent) else \
+            urllib.parse.urlsplit(d.url).hostname or "situs tidak dikenal"
         Confirm(self, "Buka file program?",
                 f"{d.name[:120]}\n\nFile .{ext} bisa menjalankan program dan mengubah komputer Anda. Buka hanya kalau "
                 f"Anda percaya sumbernya.\n\nDiunduh dari: {host[:80]}\n"
@@ -926,10 +1159,12 @@ class App(ctk.CTk):
             self.toast("File tidak bisa dihapus. Tutup program yang memakainya, lalu hapus dari folder."
                        if os.path.exists(path) else "File berbahaya sudah dihapus.", 8)
             self.refresh()
-        Confirm(self, "File berbahaya",
-                f"{d.name[:120]}\n\nMicrosoft Defender mendeteksi ancaman di file ini"
+        folder = os.path.isdir(d.path)
+        Confirm(self, "Folder berisi file berbahaya" if folder else "File berbahaya",
+                f"{d.name[:120]}\n\nMicrosoft Defender mendeteksi ancaman di {'folder' if folder else 'file'} ini"
                 + (f": {d.threat[:100]}" if d.threat else "") + ".\n\nArtia tidak akan membukanya. Sebaiknya hapus "
-                "sekarang.", "Hapus file", go)
+                "sekarang." + (" Seluruh isi folder ini ikut terhapus." if folder else ""),
+                "Hapus folder" if folder else "Hapus file", go)
 
     def popup(self, entries, x, y):
         menu = tk.Menu(self, tearoff=0, font=(FAMILY, 11), bg=pick(CARD), fg=pick(INK), relief="flat", bd=6,
@@ -969,6 +1204,9 @@ class App(ctk.CTk):
         if clip == self.last_clip:
             return
         self.last_clip = clip
+        if torrent.is_magnet(clip) and len(clip.split()) == 1 and torrent.installed() \
+                and not any(isinstance(w, Dialog) for w in self.winfo_children()):
+            return TorrentDialog(self, clip.strip())            # belum menghubungi siapa pun sampai diklik
         links = [x for x in clip.split() if engine.valid_url(x)
                  and (video.is_video_link(x)
                       or engine.category_of(x.split("?")[0].split("/")[-1]) not in ("Lainnya", "Gambar"))]

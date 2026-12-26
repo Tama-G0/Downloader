@@ -39,13 +39,14 @@ jobs:
         run: echo "versi=$(python -c 'from versi import VERSION; print(VERSION)')" >> "$GITHUB_OUTPUT"
       - name: Buat pemasang
         run: python windows/buat.py
-      - name: Uji mesin, pembaruan, dan video
+      - name: Uji mesin, pembaruan, video, dan torrent
         shell: bash
         run: |
           export PATH="$PWD/windows/build/tools:$PATH" PYTHONPATH="$PWD/windows/build/tools/lib"
           python test_engine.py
           python test_keamanan.py
           python test_pembaruan.py
+          python test_torrent.py
       - name: Buat versi lama tiruan untuk uji pembaruan
         shell: bash
         run: |

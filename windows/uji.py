@@ -34,6 +34,11 @@ class Quiet(http.server.SimpleHTTPRequestHandler):
 srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(Quiet, directory=WEB))
 threading.Thread(target=srv.serve_forever, daemon=True).start()
 BASE = f"http://127.0.0.1:{srv.server_address[1]}"
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import engine
+import test_torrent
+import torrent
+
 os.environ.update(ARTIA_DATA=DATA, ARTIA_FEED=BASE + "/latest")
 
 
@@ -100,22 +105,37 @@ subprocess.run([ff, "-v", "error", "-f", "lavfi", "-i", "testsrc=s=640x360:d=4",
                 os.path.join(WEB, "v.m3u8")], check=True)
 with open(os.path.join(WEB, "film.m3u8"), "w") as f:
     f.write('#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=400000,RESOLUTION=640x360,CODECS="mp4v.20.9,mp4a.40.2"\nv.m3u8\n')
+# Satu torrent yang belum selesai, untuk menguji modul torrent dari dalam aplikasi yang sudah dikemas.
+print(torrent.install())
+share = os.path.join(TMP, "bagi")
+os.makedirs(share)
+with open(os.path.join(share, "film.mkv"), "wb") as f:
+    f.write(os.urandom(5_000_000))
+shutil.copytree(torrent._folder(), os.path.join(TMP, "lib"))
+seed = test_torrent.share(share, os.path.join(TMP, "torrent"), os.path.join(TMP, "lib"))
+m = engine.Manager(DATA)
+item = torrent.Torrent(m, "", torrent.inspect(os.path.join(TMP, "torrent", "film.mkv.torrent"))).to_dict()
+m.close()
+torrent.CLIENT.shutdown()
+item["status"] = "dijeda"
 with open(os.path.join(DATA, "data.json"), "w") as f:
     json.dump({"settings": {"folder": os.path.join(TMP, "unduhan"), "clipboard": False}, "items": [
         {"url": BASE + "/film.m3u8", "video": True, "id": "v1", "quality": 360, "label": "Uji", "status": "dijeda"},
         {"url": BASE + "/film.m3u8", "video": True, "id": "m1", "audio": True, "quality": 128, "label": "Uji",
-         "status": "dijeda"}]}, f)
+         "status": "dijeda"}, item]}, f)
 with open(os.path.join(DATA, "lanjut.json"), "w") as f:
-    json.dump(["v1", "m1"], f)
+    json.dump(["v1", "m1", item["id"]], f)
 
 subprocess.run([old, "/S"], check=True)
 assert registry() == old_v, registry()
 subprocess.Popen([EXE])
 until(f"versi {old_v} berjalan", lambda: ping() == old_v)
-until("MP4 dan MP3 selesai di aplikasi terpasang",
-      lambda: [x["status"] for x in data()["items"]] == ["selesai"] * 2)
-until("hasil video dipindai Defender dan dinyatakan aman",
-      lambda: [x.get("scan") for x in data()["items"]] == ["aman"] * 2)
+until("MP4, MP3, dan torrent selesai di aplikasi terpasang",
+      lambda: [x["status"] for x in data()["items"]] == ["selesai"] * 3)
+until("hasilnya dipindai Defender dan dinyatakan aman",
+      lambda: [x.get("scan") for x in data()["items"]] == ["aman"] * 3)
+assert os.path.exists(os.path.join(APP, "_internal", "msvcp140.dll")), "pustaka untuk modul torrent tidak ikut"
+seed.stdin.close()
 for x in data()["items"]:
     with open(os.path.join(x["folder"], x["name"]) + ":Zone.Identifier") as f:
         assert "ZoneId=3" in f.read(), x["name"]
@@ -139,7 +159,7 @@ until("terpasang diam-diam setelah ditutup", lambda: registry() == new_v and not
 assert ping() is None, "aplikasi tidak boleh terbuka sendiri"
 subprocess.Popen([EXE])
 until(f"versi {new_v} berjalan", lambda: ping() == new_v)
-assert len(data()["items"]) == 2, "daftar unduhan hilang"
+assert len(data()["items"]) == 3, "daftar unduhan hilang"
 until("pemasang lama dibersihkan", lambda: not [n for n in os.listdir(os.path.join(DATA, "pembaruan")) if n[:5] == "Setup"])
 
 # 3. Memasang manual selagi aplikasi terbuka.
@@ -161,6 +181,9 @@ assert not left, left
 
 # 5. Hapus.
 close()
+module = os.path.expandvars(r"%APPDATA%\Artia Downloader\modul-torrent")
+os.makedirs(module, exist_ok=True)
 subprocess.run(f'"{APP}\\Hapus Artia Downloader.exe" /S _?={APP}', check=True)      # NSIS menolak _?= yang dikutip
 assert registry() is None and not os.path.exists(EXE)
+assert not os.path.exists(module), "modul torrent tertinggal"
 print("Semua uji pemasang lolos")

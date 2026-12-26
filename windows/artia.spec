@@ -41,6 +41,8 @@ hidden += ["certifi"] + sorted(m for m in std if exists(m))
 datas += [(os.path.join(ROOT, a), b) for a, b in (
     ("extension/icon128.png", "extension"), ("fonts", "fonts"), ("vendor/certifi/cacert.pem", "certifi"),
     ("LICENSE.txt", "."), ("PIHAK-KETIGA.txt", "."))]
+# Dibutuhkan modul torrent, dan tidak ada di setiap Windows.
+binaries += [(os.path.join(os.environ["SystemRoot"], "System32", "msvcp140.dll"), ".")]
 
 numbers = tuple(int(x) for x in VERSION.split(".")) + (0,)
 info = VSVersionInfo(

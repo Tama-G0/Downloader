@@ -203,6 +203,8 @@ class Download:
     FIELDS = ("id", "url", "folder", "name", "total", "resumable", "probed", "etag", "status",
               "error", "connections", "scheduled", "added", "finished", "referer",
               "scan", "threat")
+    tag = ""                                           # tulisan di lencana kartu; kosong = jenis filenya
+    own_limit = False                                  # True jika punya pembatas kecepatan sendiri
 
     def __init__(self, manager, url, folder=None, name="", connections=8, headers=None,
                  scheduled=False):
@@ -259,6 +261,13 @@ class Download:
         """Buang bagian yang belum selesai."""
         if self.name and self.folder:
             _unlink(self.part)
+
+    def forget(self):
+        """Buang data tambahan saat unduhan dihapus dari daftar."""
+
+    def delete(self):
+        """Hapus hasil unduhan dari disk."""
+        _unlink(self.path)
 
     @property
     def got(self):
@@ -580,6 +589,7 @@ class Manager:
         self.lock = threading.RLock()
         self.save_lock = threading.Lock()
         self.limiter = Limiter()
+        self.torrent_rate = 0
         self.dirty = False
         self.done_callback = self.threat_callback = None
         self.scans = queue.Queue()
@@ -625,6 +635,11 @@ class Manager:
             pass
         except (ValueError, KeyError, TypeError):
             os.replace(self.file, self.file + ".rusak")
+            return
+        extra = os.path.join(self.dir, "torrent")            # sisa pilihan torrent yang batal ditambahkan
+        if os.path.isdir(extra):
+            for name in set(os.listdir(extra)) - {x.id for x in self.items}:
+                shutil.rmtree(os.path.join(extra, name), ignore_errors=True)
 
     def _continue(self):
         """Lanjutkan unduhan yang terpotong oleh pembaruan aplikasi."""
@@ -643,6 +658,9 @@ class Manager:
         if d.get("video"):
             from video import Video
             return Video.from_dict(self, d)
+        if d.get("torrent"):
+            from torrent import Torrent
+            return Torrent.from_dict(self, d)
         return Download.from_dict(self, d)
 
     def save(self):
@@ -700,6 +718,11 @@ class Manager:
         kw.setdefault("connections", self.settings["connections"])
         return self._append(Video(self, url, **kw))
 
+    def add_torrent(self, got, files=None, **kw):
+        """got berasal dari torrent.inspect; files berisi nomor file yang dipilih, None = semua."""
+        from torrent import Torrent
+        return self._append(Torrent(self, got["magnet"], got, files, **kw))
+
     def _append(self, d):
         with self.lock:
             self.items.append(d)
@@ -748,7 +771,8 @@ class Manager:
             if not done:
                 d.cleanup()
             elif delete_file and d.name and d.folder:
-                _unlink(d.path)
+                d.delete()
+            d.forget()
         t = threading.Thread(target=work, daemon=True)
         t.start()
         return t
@@ -831,6 +855,8 @@ class Manager:
         active = [d for d in items if d.status == ACTIVE]
         now = time.monotonic()
         for d in active:
+            if d.own_limit:
+                continue                                # kecepatannya dilaporkan proses torrent
             d.samples.append((now, d.got))
             t0, b0 = d.samples[0]
             d.speed = max(0.0, (d.samples[-1][1] - b0) / (now - t0)) if now > t0 else 0.0
@@ -840,7 +866,12 @@ class Manager:
                 break
             if d.status == QUEUED:
                 d.start()
+                active.append(d)
                 free -= 1
+        # Torrent berjalan di proses lain, jadi batas kecepatan dibagi menurut jumlah unduhan.
+        rate, own = s["speed_limit_kb"] * 1024, sum(d.own_limit for d in active)
+        self.torrent_rate = rate * own // len(active) if own else 0
+        self.limiter.rate = rate - self.torrent_rate or rate
 
     def close(self, resume=False):
         """resume=True: unduhan yang sedang berjalan dilanjutkan sendiri saat aplikasi dibuka lagi."""
@@ -855,6 +886,9 @@ class Manager:
         for d in list(self.items):
             if d.status in (ACTIVE, QUEUED):
                 d.halt(SCHEDULED if d.scheduled else PAUSED)
+        if any(d.own_limit for d in self.items):
+            import torrent
+            torrent.CLIENT.shutdown()
         self.save()
 
 

@@ -156,6 +156,7 @@ Section Uninstall
   RMDir /r "$INSTDIR\_lama"
   RMDir /r "$INSTDIR\_baru"
   RMDir /r "$INSTDIR\extension"
+  RMDir /r "$APPDATA\Artia Downloader\modul-torrent"
   Delete "$INSTDIR\LICENSE.txt"
   Delete "$INSTDIR\Artia Downloader.exe"
   Delete "$INSTDIR\artia-host.exe"
